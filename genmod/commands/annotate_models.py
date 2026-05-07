@@ -313,29 +313,19 @@ def models(
             worker.start()
 
         # This process prints the variants to temporary files
+        # Always use a temp file so that headers and variants are written
+        # in the correct order from the main process after all workers finish.
         logger.info("Seting up the variant printer")
-        if len(model_checkers) == 1:
-            print_headers(head=head, outfile=outfile, silent=silent)
-            if hasattr(outfile, "name"):
-                outfile_name = outfile.name
-                outfile.close()
-            else:
-                outfile_name = outfile
-            variant_printer = VariantPrinter(
-                task_queue=results, head=head, mode="normal", outfile=outfile_name
-            )
+        logger.debug("Build a tempfile for printing the variants")
+        if temp_dir:
+            temp_file = NamedTemporaryFile(delete=False, dir=temp_dir)
         else:
-            # We use a temp file to store the processed variants
-            logger.debug("Build a tempfile for printing the variants")
-            if temp_dir:
-                temp_file = NamedTemporaryFile(delete=False, dir=temp_dir)
-            else:
-                temp_file = NamedTemporaryFile(delete=False)
-            temp_file.close()
+            temp_file = NamedTemporaryFile(delete=False)
+        temp_file.close()
 
-            variant_printer = VariantPrinter(
-                task_queue=results, head=head, mode="chromosome", outfile=temp_file.name
-            )
+        variant_printer = VariantPrinter(
+            task_queue=results, head=head, mode="chromosome", outfile=temp_file.name
+        )
 
         logger.info("Starting the variant printer process")
         variant_printer.start()
@@ -358,16 +348,17 @@ def models(
         results.put(None)
         variant_printer.join()
 
-        if len(model_checkers) > 1:
-            sort_variants(infile=temp_file.name, mode="chromosome")
+        sort_variants(infile=temp_file.name, mode="chromosome")
 
-            print_headers(head=head, outfile=outfile, silent=silent)
+        # Always print headers and variants from the main process
+        # to ensure correct output order regardless of process count.
+        print_headers(head=head, outfile=outfile, silent=silent)
 
-            with open(temp_file.name, "r", encoding="utf-8") as f:
-                for line in f:
-                    print_variant(
-                        variant_line=line, outfile=outfile, mode="modified", silent=silent
-                    )
+        with open(temp_file.name, "r", encoding="utf-8") as f:
+            for line in f:
+                print_variant(
+                    variant_line=line, outfile=outfile, mode="modified", silent=silent
+                )
 
     except Exception as err:
         logger.warning(err)
@@ -376,9 +367,8 @@ def models(
         variant_printer.terminate()
         context.abort()
     finally:
-        if len(model_checkers) > 1:
-            logger.info("Removing temp file")
-            os.remove(temp_file.name)
-            logger.debug("Temp file removed")
+        logger.info("Removing temp file")
+        os.remove(temp_file.name)
+        logger.debug("Temp file removed")
 
     logger.info("Time for whole analyis: {0}".format(str(datetime.now() - start_time_analysis)))
